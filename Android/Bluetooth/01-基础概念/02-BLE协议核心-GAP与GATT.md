@@ -92,7 +92,46 @@ sequenceDiagram
 
 **关键洞察**：GAP 的 Central/Peripheral 和 GATT 的 Client/Server 是正交的概念。手机作为 Central 连接手环后，手机是 GATT Client，手环是 GATT Server。但如果手机同时开了 GATT Server，手环也可以作为 Client 向手机写数据。
 
-### 3.2 GATT 四层结构：俄罗斯套娃
+### 3.2 GATT 通信：从握手到对话
+
+GAP 连接建立只是「射频层面的握手」，双方刚进入同一个房间，还没交换名片。GATT 层面的第一次正式交互一定是 **服务发现（Service Discovery）**。
+
+为什么？因为 GATT Server 手里有哪些 Service、每个 Service 下有哪些 Characteristic，Client 在连接前是不知道的。Client 必须通过 ATT 协议发起一次查询，Server 返回完整的服务数据库，Client 才能定位到目标数据的 Handle（16-bit 地址）。
+
+**ATT 协议：GATT 的根基**
+
+GATT 底层是 ATT（Attribute Protocol），把所有数据抽象为「属性（Attribute）」，每个属性包含：
+
+- **Handle**：16-bit 地址，底层通信的真正寻址方式
+- **UUID**：全局唯一标识，上层逻辑查找时用
+- **Value**：字节数组，实际传输的数据
+- **Permissions**：读写是否需要加密/认证
+
+Service、Characteristic、Descriptor 本质上都是 ATT 属性的逻辑分组。理解这一点，你就能明白为什么 `onServicesDiscovered` 之前不能发读写指令——**Handle 还没拿到，底层不知道往哪个地址发请求。**
+
+```mermaid
+sequenceDiagram
+    participant C as GATT Client (手机)
+    participant S as GATT Server (手环)
+
+    Note over C,S: 阶段一：服务发现
+    C->>S: ATT Find Information Request
+    S-->>C: ATT Find Information Response (含所有 Handle/UUID 映射)
+    C->>C: 解析为 Service / Characteristic / Descriptor 树
+
+    Note over C,S: 阶段二：数据读写
+    C->>S: ATT Read Request (Handle)
+    S-->>C: ATT Read Response (Value)
+
+    Note over C,S: 阶段三：订阅通知
+    C->>S: ATT Write Request (CCCD Handle, 0x0001)
+    S-->>C: ATT Write Response
+    loop 数据变化时
+        S->>C: ATT Handle Value Notification (Handle + Value)
+    end
+```
+
+### 3.3 GATT 四层结构：俄罗斯套娃
 
 ```mermaid
 graph TD
@@ -122,19 +161,22 @@ graph TD
 - **GATT 中最核心的数据单元**，真正承载业务数据
 - 每个 Characteristic 有：
   - **Value**：数据本身（字节数组）
-  - **Properties**：属性位图（读/写/通知/指示等）
-  - **Permissions**：权限（加密/认证等）
+  - **Properties**：**这个特征值支持什么操作**（读/写/通知/指示等），是能力声明
+  - **Permissions**：**执行这些操作需要什么安全级别**（加密/认证等），是访问控制
+
+> ⚠️ **常见混淆**：Properties 里有 `READ`，不代表你一定能读到数据。如果 Permissions 要求加密而当前链路未加密，`readCharacteristic` 会收到 `INSUFFICIENT_AUTHENTICATION` 错误。
 - 用 UUID 标识，如 `0x2A37`（Heart Rate Measurement）
 
 #### Descriptor（描述符）
 
 - Characteristic 的元数据，描述"这个数据怎么用"
 - 最常见的是 **Client Characteristic Configuration Descriptor（CCCD，UUID = 0x2902）**：
-  - 写入 `0x0001` = 开启通知（Notification）
-  - 写入 `0x0002` = 开启指示（Indication，带 ACK 的通知）
-- **没有 CCCD 的 Characteristic，即使 Properties 写了 NOTIFY，也发不出通知**
+  - 它本身也是一个 ATT 属性，有自己的 Handle
+  - Client 向 CCCD 写入 `0x0001` = 开启通知（Notification）
+  - Client 向 CCCD 写入 `0x0002` = 开启指示（Indication，带 ACK 的通知）
+- **没有 CCCD 的 Characteristic，即使 Properties 写了 NOTIFY，Server 也发不出通知**——因为 Server 不知道往哪个 Handle 写配置，Client 端也未完成真正的订阅握手。
 
-### 3.3 UUID：数据的"身份证号"
+### 3.4 UUID：数据的"身份证号"
 
 BLE 中所有 Service、Characteristic、Descriptor 都用 UUID 标识。
 
@@ -158,7 +200,7 @@ val SHORT_UUID = UUID.fromString("0000180D-0000-1000-8000-00805F9B34FB")
 
 ## 四、Android 实例：服务发现后的层级遍历
 
-**场景**：手机连接上手环后，系统回调 `onServicesDiscovered`，你需要遍历所有 Service 和 Characteristic，找到你关心的数据通道。
+**场景**：手机作为 GATT Client 连接上手环后，必须先等待 `onServicesDiscovered` 触发（对应协议层的 ATT 服务发现完成）。此时，GATT Server 的服务数据库已经映射为 Android 的 `BluetoothGattService` 和 `BluetoothGattCharacteristic` 树。你需要遍历这棵树，找到目标数据通道，并判断它支持什么操作。
 
 ```kotlin
 override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
@@ -203,7 +245,7 @@ override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
 
 - `onServicesDiscovered` 是连接后的第一个关键回调。**为什么必须等它？** 因为连接建立只是射频层面的握手，GATT 层面的 Service 列表需要单独一次 ATT 协议交互来发现。在回调触发前，所有 `read/write/notify` 操作都会失败。
 - 解析 `properties` 位图。**为什么？** 不是所有 Characteristic 都支持读写，盲目调用 `readCharacteristic` 可能返回 `false` 或抛异常。通过位图判断能力，是健壮代码的基础。
-- 检查 CCCD 是否存在。**为什么？** 很多新手发现 `setCharacteristicNotification` 返回 true，但永远收不到 `onCharacteristicChanged`，原因就是外设虽然声明了 NOTIFY 属性，但没配 CCCD。这是国产外设的常见坑。
+- 检查 CCCD 是否存在。**为什么？** `setCharacteristicNotification(true)` 只是告诉 Android 蓝牙栈「本地要监听这个特征值的通知」，但还没告诉 GATT Server。你必须再向 CCCD 写入 `0x0001`（Notification）或 `0x0002`（Indication），Server 才会真正往数据信道里发通知包。很多新手漏了第二步，结果永远收不到 `onCharacteristicChanged`。
 
 ---
 
@@ -219,7 +261,20 @@ STATE_CONNECTED → discoverServices() → onServicesDiscovered → 读写/订�
 
 **底层原因**：`STATE_CONNECTED` 只代表链路层（LL）就绪，ATT 层的服务数据库尚未交换。`discoverServices()` 触发一次 ATT 的 `Find Information Request/Response` 交互，完成后才能定位具体 Characteristic 的 Handle。
 
-### 2. `PROPERTY_NOTIFY` 和 `PROPERTY_INDICATE` 的区别
+### 2. 开启通知必须走两步
+
+很多开发者以为 `setCharacteristicNotification(characteristic, true)` 就能收到通知，结果收不到。这个方法只是让 Android 蓝牙栈在本地注册了一个回调监听，**并没有通过 ATT 协议通知 GATT Server**。
+
+完整的开启通知流程：
+
+```
+setCharacteristicNotification(gatt, characteristic, true)   // 第1步：本地注册
+writeDescriptor(cccd, BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)  // 第2步：协议层握手
+```
+
+只有第2步的 Write Response 返回成功后，Server 才会在数据变化时向你发送 `Handle Value Notification`。
+
+### 3. `PROPERTY_NOTIFY` 和 `PROPERTY_INDICATE` 的区别
 
 | 特性 | Notification | Indication |
 |---|---|---|
@@ -230,11 +285,11 @@ STATE_CONNECTED → discoverServices() → onServicesDiscovered → 读写/订�
 
 Android 中开启 Indication 的代码和 Notification 几乎一样，区别在于向 CCCD 写入 `0x0002` 而非 `0x0001`。
 
-### 3. Service 和 Characteristic 的 Handle 不是固定的
+### 4. Service 和 Characteristic 的 Handle 不是固定的
 
 虽然 UUID 是固定的，但底层 ATT 协议使用 16-bit Handle 来寻址。某些外设在断连重连后，同一个 UUID 的 Handle 可能变化。**不要缓存 Handle，每次连接后重新发现服务。**
 
-### 4. 自定义 UUID 的坑
+### 5. 自定义 UUID 的坑
 
 很多厂商为了省事，自定义 UUID 只改前 8 位，后面照搬 Base UUID。这在 Android 上没问题，但某些 iOS 版本会严格校验 UUID 格式。如果你在做跨平台方案，建议用标准 UUID 生成工具产生完整的随机 UUID。
 
@@ -242,9 +297,11 @@ Android 中开启 Indication 的代码和 Notification 几乎一样，区别在�
 
 ## 六、质量自检
 
-- [x] 能用自己的话解释 GAP 和 GATT 的分工吗？
-- [x] 知道广播包限制 31 字节，超出需用扫描响应吗？
-- [x] 能画出 GATT 四层结构并说明每层作用吗？
-- [x] 知道 `onServicesDiscovered` 之前不能发读写指令的原因吗？
-- [x] 能区分 Notification 和 Indication 的适用场景吗？
-- [x] 知道 CCCD 缺失会导致通知收不到吗？
+- [ ] 能用自己的话解释 GAP 和 GATT 的分工吗？
+- [ ] 知道广播包限制 31 字节，超出需用扫描响应吗？
+- [ ] 能画出 GATT 四层结构并说明每层作用吗？
+- [ ] 能画出从连接建立到读写/通知的完整 GATT 通信时序吗？
+- [ ] 知道 `onServicesDiscovered` 之前不能发读写指令的底层原因（Handle 未交换）吗？
+- [ ] 知道开启通知为什么要分 `setCharacteristicNotification` + `writeDescriptor(CCCD)` 两步吗？
+- [ ] 能区分 Properties（能力）和 Permissions（权限）吗？
+- [ ] 能区分 Notification 和 Indication 的适用场景吗？

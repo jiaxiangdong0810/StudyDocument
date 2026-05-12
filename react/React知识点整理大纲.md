@@ -26,7 +26,8 @@ flowchart LR
     end
     subgraph 工程
         I[数据请求]
-        J[构建与工程化]
+        J[异步编程]
+        K[构建与工程化]
     end
     A --> C
     B --> C
@@ -36,7 +37,8 @@ flowchart LR
     F --> G
     G --> H
     E --> I
-    H --> J
+    E --> J
+    H --> K
 ```
 
 | 阶段 | 核心目标 | 建议时长 |
@@ -45,7 +47,7 @@ flowchart LR
 | **基础** | 组件、JSX、Props、事件、条件/列表渲染 | 约 2 周 |
 | **核心** | useState/useEffect/useRef、Context、React Router | 约 2–3 周 |
 | **进阶** | 状态管理（Zustand/Redux）、性能优化 | 约 1–2 周 |
-| **工程** | 数据请求、Vite/工程化、目录规范 | 约 1–2 周 |
+| **工程** | 数据请求、异步编程、Vite/工程化、目录规范 | 约 1–2 周 |
 
 ---
 
@@ -87,7 +89,8 @@ flowchart LR
 | 1 | Context API：跨层级共享 | Context / 1-基础篇 |
 | 2 | React Router：路由、嵌套、参数、Navigate | Router / 1-基础篇 |
 | 3 | 数据请求：Fetch/axios、loading/error 状态 | 数据请求 / 1-基础篇 |
-| 4 | React Query / SWR（可选） | 数据请求 / 2-进阶篇 |
+| 4 | 异步编程：useEffect 异步、竞态、取消请求 | 异步编程-知识点汇总 |
+| 5 | React Query / SWR（可选） | 数据请求 / 2-进阶篇 |
 
 ### 阶段 4：状态管理与性能
 
@@ -131,8 +134,9 @@ react/[主题名]/
 | 5 | 状态管理 | `StateManagement/` | ✅ | ✅ | — | 可选 |
 | 6 | 性能优化 | `Performance/` | ✅ | ✅ | 可选 | 可选 |
 | 7 | 数据请求 | `DataFetching/` | ✅ | ✅ | — | 可选 |
-| 8 | 样式方案 | `Styling/` | ✅ | 可选 | — | — |
-| 9 | 工程化 | `Engineering/` | ✅ | 可选 | — | — |
+| 8 | 异步编程 | `异步编程-知识点汇总.md` | ✅ | ✅ | — | — |
+| 9 | 样式方案 | `Styling/` | ✅ | 可选 | — | — |
+| 10 | 工程化 | `Engineering/` | ✅ | 可选 | — | — |
 
 ### 3.2 各主题写作要点（与 common.mdc / react.mdc 对齐）
 
@@ -152,9 +156,10 @@ react/[主题名]/
 3. **Context**（Context）— 篇幅相对小，写完即可做「跨层级通信」主线收尾。
 4. **路由**（Router）— 做多页面 SPA 必备。
 5. **数据请求**（DataFetching）— 和 Hooks、Context 结合紧密。
-6. **状态管理**（StateManagement）— 在 Context 之后写，对比更清晰。
-7. **性能优化**（Performance）— 有了一定代码量再写更好理解。
-8. **工程化**（Engineering）、**样式方案**（Styling）— 可最后或按需补。
+6. **异步编程**（AsyncProgramming）— 汇总 useEffect 异步、竞态、并发特性，放在 Hooks 和数据请求之后。
+7. **状态管理**（StateManagement）— 在 Context 之后写，对比更清晰。
+8. **性能优化**（Performance）— 有了一定代码量再写更好理解。
+9. **工程化**（Engineering）、**样式方案**（Styling）— 可最后或按需补。
 
 ---
 
@@ -182,6 +187,11 @@ mindmap
       key 的正确用法
       memo / 避免无效渲染
       虚拟列表与懒加载
+    异步与数据
+      useEffect 异步请求
+      竞态条件与取消
+      React 18 并发
+      Suspense 数据获取
     设计与工程
       受控 vs 非受控
       Context vs Redux
@@ -230,7 +240,20 @@ mindmap
 | **何时上 Redux/Zustand** | 跨页面/多组件共享、需要可预测、Context 不够时 | StateManagement / 1-基础篇 |
 | **服务端状态 vs 客户端状态** | 接口数据放哪、UI 临时状态放哪、React Query 管哪一类 | DataFetching / 1-2 篇、StateManagement / 2-进阶篇 |
 
-### 5.6 面试前自测清单（能打勾再上考场）
+### 5.6 异步与数据（高频易踩坑）
+
+| 学习点 | 要能回答的问题 | 建议落在文档 |
+|--------|----------------|--------------|
+| **useEffect 异步** | 为什么不能直接 async、内部定义 async 函数再调用、清理函数必须是同步的 | Hooks / 1-基础篇、异步编程-知识点汇总 |
+| **竞态条件** | 快速切换依赖导致显示旧数据、AbortController 取消旧请求 | 异步编程-知识点汇总、DataFetching / 1-基础篇 |
+| **组件卸载后 setState** | 内存泄漏警告、AbortController vs 标志位 | 异步编程-知识点汇总、Hooks / 1-基础篇 |
+| **React 18 自动批处理** | 和 17 的区别、setTimeout/Promise 中是否批量 | Hooks / 2-进阶篇、异步编程-知识点汇总 |
+| **useTransition / useDeferredValue** | 解决什么问题、区别、怎么选 | Hooks / 2-进阶篇、异步编程-知识点汇总 |
+| **Suspense 数据获取** | 优势、配合 ErrorBoundary、和传统 loading 状态的区别 | 异步编程-知识点汇总、Performance / 2-进阶篇 |
+| **React Query 核心** | queryKey 作用、staleTime 与 gcTime 区别、缓存失效 | DataFetching / 2-进阶篇、异步编程-知识点汇总 |
+| **乐观更新** | 实现思路、失败回滚、适用场景 | DataFetching / 2-进阶篇、异步编程-知识点汇总 |
+
+### 5.7 面试前自测清单（能打勾再上考场）
 
 | 类别 | 自测项 | 对应上表 |
 |------|--------|----------|
@@ -245,6 +268,10 @@ mindmap
 | 性能 | 什么情况会重渲染、key 为什么别用 index | 5.4 |
 | 性能 | memo + useCallback/useMemo 怎么配合 | 5.4 |
 | 设计 | 受控/非受控、Context 和 Redux 选型 | 5.5 |
+| 异步 | 能在 useEffect 里安全写 async，处理竞态和取消 | 5.6 |
+| 异步 | 能说清 React 18 自动批处理、useTransition 适用场景 | 5.6 |
+| 异步 | 能说清 Suspense 数据获取的优势 | 5.6 |
+| 异步 | 能解释 React Query 的 queryKey、staleTime、gcTime | 5.6 |
 
 整理各主题文档时，在**基础篇/进阶篇末尾**可加 3～5 道「面试检验」题，答案按「结论 → 原理 → 可举业务例子」组织，和 react.mdc 里要求一致。
 
