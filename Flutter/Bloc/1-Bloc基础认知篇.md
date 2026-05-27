@@ -104,6 +104,7 @@ Bloc 的设计哲学，可以用你最熟悉的「下馆子」来完整映射。
 
 #### 单向数据流：Mermaid 流程图
 
+
 ```mermaid
 flowchart LR
     A[顾客 / UI] -->|发出 Event<br/>如：下单| B[服务员 / Bloc]
